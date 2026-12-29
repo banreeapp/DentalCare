@@ -1,0 +1,6 @@
+{
+  "name": "Don Phut DentalCare — ระบบงานแผนกทันตกรรม รพ.ดอนพุด",
+  "description": "ระบบบริหารงานแผนกทันตกรรม โรงพยาบาลดอนพุด เชื่อมต่อโครงสร้างข้อมูล HOSxP นัดหมายออนไลน์ ระบบคิวเรียลไทม์พร้อมจอทีวี แจ้งเตือน LINE OA และรายงานสรุปผลรายวัน",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

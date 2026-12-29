@@ -1,0 +1,690 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User account and RBAC role assignment for Don Phut DentalCare",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "dentist", "staff", "patient"],
+          "maxLength": 20
+        },
+        "linkedHn": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "lineUserId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "PatientRecord": {
+      "title": "PatientRecord",
+      "description": "HOSxP patient master record (patient table mirror)",
+      "type": "object",
+      "properties": {
+        "hn": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "cidMasked": {
+          "type": "string",
+          "maxLength": 25
+        },
+        "pname": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "fname": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "lname": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "sex": {
+          "type": "string",
+          "enum": ["ชาย", "หญิง", "ไม่ระบุ"],
+          "maxLength": 20
+        },
+        "birthDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "pttype": {
+          "type": "string",
+          "enum": ["UC", "SSS", "OFC", "SELF", "OTHER"],
+          "maxLength": 20
+        },
+        "pttypeName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "allergy": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "chronicDisease": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 25
+        },
+        "lineUserId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["hn", "fname", "lname", "pttype", "pttypeName", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "TreatmentRecord": {
+      "title": "TreatmentRecord",
+      "description": "HOSxP dental treatment record (ovst + dtmain mirror)",
+      "type": "object",
+      "properties": {
+        "vn": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hn": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "patientUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "patientName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "visitDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "visitTime": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "toothNumber": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "surface": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "icd10": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "tmCode": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "procedureName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "enum": ["ตรวจฟัน", "ขูดหินปูน", "อุดฟัน", "ถอนฟัน", "รักษารากฟัน", "ทันตกรรมป้องกัน", "อื่นๆ"],
+          "maxLength": 50
+        },
+        "dentistName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "pttype": {
+          "type": "string",
+          "enum": ["UC", "SSS", "OFC", "SELF", "OTHER"],
+          "maxLength": 20
+        },
+        "fee": {
+          "type": "number"
+        },
+        "clinicalNote": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "source": {
+          "type": "string",
+          "enum": ["hosxp_sync", "csv_import", "clinic_entry"],
+          "maxLength": 30
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["vn", "hn", "patientName", "visitDate", "procedureName", "category", "dentistName", "pttype", "source", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Appointment": {
+      "title": "Appointment",
+      "description": "Online and clinic dental appointment (HOSxP oapp mirror)",
+      "type": "object",
+      "properties": {
+        "oappId": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "hn": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "patientName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 25
+        },
+        "pttype": {
+          "type": "string",
+          "enum": ["UC", "SSS", "OFC", "SELF", "OTHER"],
+          "maxLength": 20
+        },
+        "appointmentDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "timeSlot": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "serviceType": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "dentistName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "confirmed", "checked_in", "completed", "cancelled"],
+          "maxLength": 25
+        },
+        "lineNotified": {
+          "type": "boolean"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["hn", "patientName", "appointmentDate", "timeSlot", "serviceType", "status", "lineNotified", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "QueueItem": {
+      "title": "QueueItem",
+      "description": "Real-time daily dental clinic queue item for staff workflow",
+      "type": "object",
+      "properties": {
+        "queueNumber": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "queueDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "hn": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "patientName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "patientUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "pttype": {
+          "type": "string",
+          "enum": ["UC", "SSS", "OFC", "SELF", "OTHER"],
+          "maxLength": 20
+        },
+        "serviceType": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "roomNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "dentistName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["normal", "urgent", "elderly"],
+          "maxLength": 20
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "calling", "in_treatment", "completed", "skipped"],
+          "maxLength": 25
+        },
+        "lineUserId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "lineNotified": {
+          "type": "boolean"
+        },
+        "waitMinutes": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["queueNumber", "queueDate", "hn", "patientName", "serviceType", "roomNumber", "priority", "status", "lineNotified", "createdAt", "updatedAt"]
+    },
+    "PublicQueueBoardItem": {
+      "title": "PublicQueueBoardItem",
+      "description": "Sanitized non-PII queue item displayed on Waiting Room TV Board",
+      "type": "object",
+      "properties": {
+        "queueNumber": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "queueDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "serviceType": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "roomNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "dentistName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["normal", "urgent", "elderly"],
+          "maxLength": 20
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "calling", "in_treatment", "completed", "skipped"],
+          "maxLength": 25
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["queueNumber", "queueDate", "displayName", "serviceType", "roomNumber", "priority", "status", "updatedAt"]
+    },
+    "LineNotificationLog": {
+      "title": "LineNotificationLog",
+      "description": "Audit log of LINE OA Flex Message notifications",
+      "type": "object",
+      "properties": {
+        "hn": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "recipientName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "type": {
+          "type": "string",
+          "enum": ["appointment_confirm", "queue_reminder", "queue_calling", "custom"],
+          "maxLength": 30
+        },
+        "deliveryMode": {
+          "type": "string",
+          "enum": ["line_api", "preview_simulation"],
+          "maxLength": 30
+        },
+        "status": {
+          "type": "string",
+          "enum": ["sent", "failed", "simulated"],
+          "maxLength": 20
+        },
+        "messageSummary": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "flexPreviewTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "sentByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["hn", "recipientName", "type", "deliveryMode", "status", "messageSummary", "sentByUid", "createdAt"]
+    },
+    "IntegrationSetting": {
+      "title": "IntegrationSetting",
+      "description": "Non-secret HOSxP and LINE OA integration preferences",
+      "type": "object",
+      "properties": {
+        "lineOaName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "lineOaId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "hosxpGatewayHost": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "autoNotifyBeforeQueues": {
+          "type": "number"
+        },
+        "workingHours": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "updatedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["lineOaName", "autoNotifyBeforeQueues", "workingHours", "updatedByUid", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Dental clinic consumables and instrument inventory item for Don Phut Hospital",
+      "type": "object",
+      "properties": {
+        "itemCode": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "วัสดุอุดฟัน",
+            "ยาชาและเวชภัณฑ์",
+            "วัสดุพิมพ์ปากและป้องกัน",
+            "เครื่องมือทันตกรรม",
+            "อุปกรณ์ปลอดเชื้อ (CSSD)",
+            "อื่นๆ"
+          ],
+          "maxLength": 50
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "currentQty": {
+          "type": "number"
+        },
+        "reorderPoint": {
+          "type": "number"
+        },
+        "unitCost": {
+          "type": "number"
+        },
+        "lotNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "expiryDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "storageLocation": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "updatedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "itemCode",
+        "name",
+        "category",
+        "unit",
+        "currentQty",
+        "reorderPoint",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InventoryTransaction": {
+      "title": "InventoryTransaction",
+      "description": "Daily withdrawal, restock, and stock adjustment log for dental inventory",
+      "type": "object",
+      "properties": {
+        "itemId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "itemName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "txType": {
+          "type": "string",
+          "enum": ["withdraw", "restock", "adjust"],
+          "maxLength": 20
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "balanceBefore": {
+          "type": "number"
+        },
+        "balanceAfter": {
+          "type": "number"
+        },
+        "txDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "txTime": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "departmentRoom": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "requestedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "referenceDoc": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "recordedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "itemId",
+        "itemCode",
+        "itemName",
+        "txType",
+        "quantity",
+        "unit",
+        "balanceBefore",
+        "balanceAfter",
+        "txDate",
+        "departmentRoom",
+        "requestedBy",
+        "recordedByUid",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles and RBAC roles"
+    },
+    "/patients/{hn}": {
+      "schema": { "$ref": "#/entities/PatientRecord" },
+      "description": "HOSxP patient records keyed by HN"
+    },
+    "/treatments/{treatmentId}": {
+      "schema": { "$ref": "#/entities/TreatmentRecord" },
+      "description": "Dental treatment records synced from HOSxP or entered in clinic"
+    },
+    "/appointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/Appointment" },
+      "description": "Online and clinic dental appointments"
+    },
+    "/queues/{queueId}": {
+      "schema": { "$ref": "#/entities/QueueItem" },
+      "description": "Staff-facing real-time dental queue"
+    },
+    "/queue_public_board/{queueId}": {
+      "schema": { "$ref": "#/entities/PublicQueueBoardItem" },
+      "description": "Sanitized non-PII queue projection for Waiting Room TV Display"
+    },
+    "/line_notifications/{logId}": {
+      "schema": { "$ref": "#/entities/LineNotificationLog" },
+      "description": "LINE OA notification dispatch logs"
+    },
+    "/integration_settings/{docId}": {
+      "schema": { "$ref": "#/entities/IntegrationSetting" },
+      "description": "Hospital integration configuration without secrets"
+    },
+    "/dental_inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Dental supplies and instrument inventory master records"
+    },
+    "/inventory_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/InventoryTransaction" },
+      "description": "Daily dental inventory withdrawal, restock, and adjustment ledger"
+    }
+  }
+}

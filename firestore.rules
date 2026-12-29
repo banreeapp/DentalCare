@@ -1,0 +1,494 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connectivity ping used on app boot
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    // --- Reusable Hardened Helpers ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isNonEmptyStr(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() && request.auth.token.email == 'banreeapp@gmail.com';
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (isVerified() && userDocExists() && userRole() == 'admin');
+    }
+
+    function isStaff() {
+      return isAdmin() || (isVerified() && userDocExists() && userRole() in ['dentist', 'staff']);
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'linkedHn', 'lineUserId', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isNonEmptyStr(data.email, 160)
+        && isNonEmptyStr(data.displayName, 120)
+        && data.role in ['admin', 'dentist', 'staff', 'patient']
+        && (!('linkedHn' in data) || isStr(data.linkedHn, 20))
+        && (!('lineUserId' in data) || isStr(data.lineUserId, 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPatient(data) {
+      return data.keys().hasAll(['hn', 'fname', 'lname', 'pttype', 'pttypeName', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['hn', 'cidMasked', 'pname', 'fname', 'lname', 'sex', 'birthDate', 'pttype', 'pttypeName', 'allergy', 'chronicDisease', 'phone', 'lineUserId', 'ownerUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.hn) && data.hn.size() <= 20
+        && (!('cidMasked' in data) || isStr(data.cidMasked, 25))
+        && (!('pname' in data) || isStr(data.pname, 30))
+        && isNonEmptyStr(data.fname, 80)
+        && isNonEmptyStr(data.lname, 80)
+        && (!('sex' in data) || data.sex in ['ชาย', 'หญิง', 'ไม่ระบุ'])
+        && (!('birthDate' in data) || isStr(data.birthDate, 20))
+        && data.pttype in ['UC', 'SSS', 'OFC', 'SELF', 'OTHER']
+        && isNonEmptyStr(data.pttypeName, 100)
+        && (!('allergy' in data) || isStr(data.allergy, 250))
+        && (!('chronicDisease' in data) || isStr(data.chronicDisease, 250))
+        && (!('phone' in data) || isStr(data.phone, 25))
+        && (!('lineUserId' in data) || isStr(data.lineUserId, 64))
+        && isStr(data.ownerUid, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTreatment(data) {
+      return data.keys().hasAll(['vn', 'hn', 'patientName', 'visitDate', 'procedureName', 'category', 'dentistName', 'pttype', 'source', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['vn', 'hn', 'patientUid', 'patientName', 'visitDate', 'visitTime', 'toothNumber', 'surface', 'icd10', 'tmCode', 'procedureName', 'category', 'dentistName', 'pttype', 'fee', 'clinicalNote', 'source', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.vn) && data.vn.size() <= 32
+        && isValidId(data.hn) && data.hn.size() <= 20
+        && (!('patientUid' in data) || isStr(data.patientUid, 128))
+        && isNonEmptyStr(data.patientName, 160)
+        && isNonEmptyStr(data.visitDate, 20)
+        && (!('visitTime' in data) || isStr(data.visitTime, 20))
+        && (!('toothNumber' in data) || isStr(data.toothNumber, 20))
+        && (!('surface' in data) || isStr(data.surface, 30))
+        && (!('icd10' in data) || isStr(data.icd10, 20))
+        && (!('tmCode' in data) || isStr(data.tmCode, 20))
+        && isNonEmptyStr(data.procedureName, 160)
+        && data.category in ['ตรวจฟัน', 'ขูดหินปูน', 'อุดฟัน', 'ถอนฟัน', 'รักษารากฟัน', 'ทันตกรรมป้องกัน', 'อื่นๆ']
+        && isNonEmptyStr(data.dentistName, 120)
+        && data.pttype in ['UC', 'SSS', 'OFC', 'SELF', 'OTHER']
+        && (!('fee' in data) || (data.fee is number && data.fee >= 0 && data.fee <= 1000000))
+        && (!('clinicalNote' in data) || isStr(data.clinicalNote, 500))
+        && data.source in ['hosxp_sync', 'csv_import', 'clinic_entry']
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppointment(data) {
+      return data.keys().hasAll(['hn', 'patientName', 'appointmentDate', 'timeSlot', 'serviceType', 'status', 'lineNotified', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['oappId', 'hn', 'patientName', 'phone', 'pttype', 'appointmentDate', 'timeSlot', 'serviceType', 'dentistName', 'status', 'lineNotified', 'notes', 'ownerUid', 'createdAt', 'updatedAt'])
+        && (!('oappId' in data) || isStr(data.oappId, 32))
+        && isNonEmptyStr(data.hn, 20)
+        && isNonEmptyStr(data.patientName, 160)
+        && (!('phone' in data) || isStr(data.phone, 25))
+        && (!('pttype' in data) || data.pttype in ['UC', 'SSS', 'OFC', 'SELF', 'OTHER'])
+        && isNonEmptyStr(data.appointmentDate, 20)
+        && isNonEmptyStr(data.timeSlot, 30)
+        && isNonEmptyStr(data.serviceType, 80)
+        && (!('dentistName' in data) || isStr(data.dentistName, 120))
+        && data.status in ['pending', 'confirmed', 'checked_in', 'completed', 'cancelled']
+        && data.lineNotified is bool
+        && (!('notes' in data) || isStr(data.notes, 400))
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQueue(data) {
+      return data.keys().hasAll(['queueNumber', 'queueDate', 'hn', 'patientName', 'serviceType', 'roomNumber', 'priority', 'status', 'lineNotified', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['queueNumber', 'queueDate', 'hn', 'patientName', 'patientUid', 'pttype', 'serviceType', 'roomNumber', 'dentistName', 'priority', 'status', 'lineUserId', 'lineNotified', 'waitMinutes', 'createdAt', 'updatedAt'])
+        && isNonEmptyStr(data.queueNumber, 16)
+        && isNonEmptyStr(data.queueDate, 20)
+        && isNonEmptyStr(data.hn, 20)
+        && isNonEmptyStr(data.patientName, 160)
+        && (!('patientUid' in data) || isStr(data.patientUid, 128))
+        && (!('pttype' in data) || data.pttype in ['UC', 'SSS', 'OFC', 'SELF', 'OTHER'])
+        && isNonEmptyStr(data.serviceType, 80)
+        && isNonEmptyStr(data.roomNumber, 40)
+        && (!('dentistName' in data) || isStr(data.dentistName, 120))
+        && data.priority in ['normal', 'urgent', 'elderly']
+        && data.status in ['waiting', 'calling', 'in_treatment', 'completed', 'skipped']
+        && (!('lineUserId' in data) || isStr(data.lineUserId, 64))
+        && data.lineNotified is bool
+        && (!('waitMinutes' in data) || (data.waitMinutes is number && data.waitMinutes >= 0 && data.waitMinutes <= 1440))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicQueue(data) {
+      return data.keys().hasAll(['queueNumber', 'queueDate', 'displayName', 'serviceType', 'roomNumber', 'priority', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['queueNumber', 'queueDate', 'displayName', 'serviceType', 'roomNumber', 'dentistName', 'priority', 'status', 'updatedAt'])
+        && isNonEmptyStr(data.queueNumber, 16)
+        && isNonEmptyStr(data.queueDate, 20)
+        && isNonEmptyStr(data.displayName, 80)
+        && isNonEmptyStr(data.serviceType, 80)
+        && isNonEmptyStr(data.roomNumber, 40)
+        && (!('dentistName' in data) || isStr(data.dentistName, 120))
+        && data.priority in ['normal', 'urgent', 'elderly']
+        && data.status in ['waiting', 'calling', 'in_treatment', 'completed', 'skipped']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLineLog(data) {
+      return data.keys().hasAll(['hn', 'recipientName', 'type', 'deliveryMode', 'status', 'messageSummary', 'sentByUid', 'createdAt'])
+        && data.keys().hasOnly(['hn', 'recipientName', 'type', 'deliveryMode', 'status', 'messageSummary', 'flexPreviewTitle', 'sentByUid', 'createdAt'])
+        && isNonEmptyStr(data.hn, 20)
+        && isNonEmptyStr(data.recipientName, 120)
+        && data.type in ['appointment_confirm', 'queue_reminder', 'queue_calling', 'custom']
+        && data.deliveryMode in ['line_api', 'preview_simulation']
+        && data.status in ['sent', 'failed', 'simulated']
+        && isNonEmptyStr(data.messageSummary, 400)
+        && (!('flexPreviewTitle' in data) || isStr(data.flexPreviewTitle, 120))
+        && isValidId(data.sentByUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidIntegrationSetting(data) {
+      return data.keys().hasAll(['lineOaName', 'autoNotifyBeforeQueues', 'workingHours', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['lineOaName', 'lineOaId', 'hosxpGatewayHost', 'autoNotifyBeforeQueues', 'workingHours', 'updatedByUid', 'updatedAt'])
+        && isNonEmptyStr(data.lineOaName, 120)
+        && (!('lineOaId' in data) || isStr(data.lineOaId, 64))
+        && (!('hosxpGatewayHost' in data) || isStr(data.hosxpGatewayHost, 200))
+        && data.autoNotifyBeforeQueues is number && data.autoNotifyBeforeQueues >= 1 && data.autoNotifyBeforeQueues <= 20
+        && isNonEmptyStr(data.workingHours, 80)
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInventoryItem(data) {
+      return data.keys().hasAll(['itemCode', 'name', 'category', 'unit', 'currentQty', 'reorderPoint', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['itemCode', 'name', 'category', 'unit', 'currentQty', 'reorderPoint', 'unitCost', 'lotNumber', 'expiryDate', 'storageLocation', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.itemCode) && data.itemCode.size() <= 32
+        && isNonEmptyStr(data.name, 160)
+        && data.category in ['วัสดุอุดฟัน', 'ยาชาและเวชภัณฑ์', 'วัสดุพิมพ์ปากและป้องกัน', 'เครื่องมือทันตกรรม', 'อุปกรณ์ปลอดเชื้อ (CSSD)', 'อื่นๆ']
+        && isNonEmptyStr(data.unit, 30)
+        && data.currentQty is number && data.currentQty >= 0 && data.currentQty <= 1000000
+        && data.reorderPoint is number && data.reorderPoint >= 0 && data.reorderPoint <= 100000
+        && (!('unitCost' in data) || (data.unitCost is number && data.unitCost >= 0 && data.unitCost <= 1000000))
+        && (!('lotNumber' in data) || isStr(data.lotNumber, 40))
+        && (!('expiryDate' in data) || isStr(data.expiryDate, 20))
+        && (!('storageLocation' in data) || isStr(data.storageLocation, 80))
+        && isValidId(data.updatedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInventoryTransaction(data) {
+      return data.keys().hasAll(['itemId', 'itemCode', 'itemName', 'txType', 'quantity', 'unit', 'balanceBefore', 'balanceAfter', 'txDate', 'departmentRoom', 'requestedBy', 'recordedByUid', 'createdAt'])
+        && data.keys().hasOnly(['itemId', 'itemCode', 'itemName', 'txType', 'quantity', 'unit', 'balanceBefore', 'balanceAfter', 'txDate', 'txTime', 'departmentRoom', 'requestedBy', 'referenceDoc', 'note', 'recordedByUid', 'createdAt'])
+        && isValidId(data.itemId)
+        && isNonEmptyStr(data.itemCode, 32)
+        && isNonEmptyStr(data.itemName, 160)
+        && data.txType in ['withdraw', 'restock', 'adjust']
+        && data.quantity is number && data.quantity >= 0 && data.quantity <= 1000000
+        && isNonEmptyStr(data.unit, 30)
+        && data.balanceBefore is number && data.balanceBefore >= 0 && data.balanceBefore <= 1000000
+        && data.balanceAfter is number && data.balanceAfter >= 0 && data.balanceAfter <= 1000000
+        && isNonEmptyStr(data.txDate, 20)
+        && (!('txTime' in data) || isStr(data.txTime, 20))
+        && isNonEmptyStr(data.departmentRoom, 60)
+        && isNonEmptyStr(data.requestedBy, 120)
+        && (!('referenceDoc' in data) || isStr(data.referenceDoc, 60))
+        && (!('note' in data) || isStr(data.note, 300))
+        && isValidId(data.recordedByUid)
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (request.auth.uid == userId && incoming().role == 'patient')
+        );
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'linkedHn', 'lineUserId', 'updatedAt']))
+          || (
+            request.auth.uid == userId
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'linkedHn', 'lineUserId', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /patients/{hn} {
+      allow get: if isValidId(hn) && (isStaff() || (isVerified() && existing().ownerUid == request.auth.uid));
+      allow list: if isStaff() || (isVerified() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(hn)
+        && isValidPatient(incoming())
+        && incoming().hn == hn
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isStaff() || incoming().ownerUid == request.auth.uid);
+      allow update: if isVerified()
+        && isValidId(hn)
+        && isValidPatient(incoming())
+        && incoming().hn == existing().hn
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isStaff()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['cidMasked', 'pname', 'fname', 'lname', 'sex', 'birthDate', 'pttype', 'pttypeName', 'allergy', 'chronicDisease', 'phone', 'lineUserId', 'ownerUid', 'updatedAt'])
+          )
+          || (
+            existing().ownerUid == request.auth.uid
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'lineUserId', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(hn) && isAdmin();
+    }
+
+    match /treatments/{treatmentId} {
+      allow get: if isValidId(treatmentId) && (isStaff() || (isVerified() && existing().patientUid == request.auth.uid));
+      allow list: if isStaff() || (isVerified() && resource.data.patientUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(treatmentId)
+        && isValidTreatment(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStaff();
+      allow update: if isVerified()
+        && isValidId(treatmentId)
+        && isValidTreatment(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isStaff()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['patientUid', 'toothNumber', 'surface', 'icd10', 'tmCode', 'procedureName', 'category', 'dentistName', 'pttype', 'fee', 'clinicalNote', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(treatmentId) && isAdmin();
+    }
+
+    match /appointments/{appointmentId} {
+      allow get: if isValidId(appointmentId) && (isStaff() || (isVerified() && existing().ownerUid == request.auth.uid));
+      allow list: if isStaff() || (isVerified() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(appointmentId)
+        && isValidAppointment(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isStaff()
+          || (incoming().ownerUid == request.auth.uid && incoming().status == 'pending')
+        );
+      allow update: if isVerified()
+        && isValidId(appointmentId)
+        && isValidAppointment(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isStaff()
+            && existing().status != 'completed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['oappId', 'hn', 'patientName', 'phone', 'pttype', 'appointmentDate', 'timeSlot', 'serviceType', 'dentistName', 'status', 'lineNotified', 'notes', 'updatedAt'])
+          )
+          || (
+            existing().ownerUid == request.auth.uid
+            && existing().status in ['pending', 'confirmed']
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(appointmentId) && isAdmin();
+    }
+
+    match /queues/{queueId} {
+      allow get: if isValidId(queueId) && (isStaff() || (isVerified() && existing().patientUid == request.auth.uid));
+      allow list: if isStaff() || (isVerified() && resource.data.patientUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(queueId)
+        && isValidQueue(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStaff();
+      allow update: if isVerified()
+        && isValidId(queueId)
+        && isValidQueue(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isStaff()
+        && (
+          isAdmin()
+          || (
+            existing().status != 'completed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'roomNumber', 'dentistName', 'priority', 'lineNotified', 'waitMinutes', 'patientUid', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(queueId) && isStaff();
+    }
+
+    match /queue_public_board/{queueId} {
+      allow get: if isValidId(queueId);
+      allow list: if true;
+      allow create: if isVerified()
+        && isValidId(queueId)
+        && isValidPublicQueue(incoming())
+        && incoming().updatedAt == request.time
+        && isStaff();
+      allow update: if isVerified()
+        && isValidId(queueId)
+        && isValidPublicQueue(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isStaff()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['queueNumber', 'queueDate', 'displayName', 'serviceType', 'roomNumber', 'dentistName', 'priority', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(queueId) && isStaff();
+    }
+
+    match /line_notifications/{logId} {
+      allow get: if isValidId(logId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isVerified()
+        && isValidId(logId)
+        && isValidLineLog(incoming())
+        && incoming().sentByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && isStaff();
+      allow update: if isVerified()
+        && isValidId(logId)
+        && isValidLineLog(incoming())
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deliveryMode', 'messageSummary']);
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    match /integration_settings/{docId} {
+      allow get: if isValidId(docId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isVerified()
+        && isValidId(docId)
+        && isValidIntegrationSetting(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerified()
+        && isValidId(docId)
+        && isValidIntegrationSetting(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lineOaName', 'lineOaId', 'hosxpGatewayHost', 'autoNotifyBeforeQueues', 'workingHours', 'updatedByUid', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /dental_inventory/{itemId} {
+      allow get: if isValidId(itemId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isVerified()
+        && isValidId(itemId)
+        && isValidInventoryItem(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isStaff();
+      allow update: if isVerified()
+        && isValidId(itemId)
+        && isValidInventoryItem(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isStaff()
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly(['itemCode', 'name', 'category', 'unit', 'currentQty', 'reorderPoint', 'unitCost', 'lotNumber', 'expiryDate', 'storageLocation', 'updatedByUid', 'updatedAt'])
+        );
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+
+    match /inventory_transactions/{txId} {
+      allow get: if isValidId(txId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isVerified()
+        && isValidId(txId)
+        && isValidInventoryTransaction(incoming())
+        && incoming().recordedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && isStaff()
+        && existsAfter(/databases/$(database)/documents/dental_inventory/$(incoming().itemId));
+      allow update: if false;
+      allow delete: if isValidId(txId) && isAdmin();
+    }
+  }
+}
