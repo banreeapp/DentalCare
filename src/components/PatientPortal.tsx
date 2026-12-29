@@ -8,6 +8,8 @@ import {
   MessageSquare,
   Monitor,
   Moon,
+  QrCode,
+  ShieldAlert,
   ShieldCheck,
   Sun,
   UserCheck,
@@ -17,6 +19,7 @@ import { db, handleFirestoreError, OperationType, signInWithGoogle, signOutAccou
 import {
   createAppointment,
   fetchAppointments,
+  fetchMyCheckinScreenings,
   fetchPatients,
   fetchTreatments,
   savePatientRecord,
@@ -29,6 +32,7 @@ import {
   PTTYPE_LABELS,
   TIME_SLOTS,
   type Appointment,
+  type CheckinScreening,
   type EligibilityVerificationResult,
   type PatientRecord,
   type PtTypeCode,
@@ -42,6 +46,7 @@ import {
   type PatientBookingValues,
 } from './PatientBookingModal';
 import { PatientEligibilityModal } from './PatientEligibilityModal';
+import { PatientSelfCheckinModal } from './PatientSelfCheckinModal';
 
 interface PatientPortalProps {
   userProfile: UserProfile | null;
@@ -63,10 +68,18 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
   const [myAppointments, setMyAppointments] = React.useState<Appointment[]>([]);
   const [myTreatments, setMyTreatments] = React.useState<TreatmentRecord[]>([]);
   const [myPatientProfile, setMyPatientProfile] = React.useState<PatientRecord | null>(null);
+  const [myScreenings, setMyScreenings] = React.useState<CheckinScreening[]>([]);
 
   const [activeSection, setActiveSection] = React.useState<'book' | 'appointments' | 'history'>('appointments');
   const [bookingModalOpen, setBookingModalOpen] = React.useState(false);
   const [eligibilityModalOpen, setEligibilityModalOpen] = React.useState(false);
+  const [selfCheckinOpen, setSelfCheckinOpen] = React.useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('checkin') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [bookingForm, setBookingForm] = React.useState({
     hn: userProfile?.linkedHn || 'NEW',
     patientName: userProfile?.displayName || '',
@@ -116,13 +129,15 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
 
   const loadPatientData = React.useCallback(async () => {
     if (!userProfile) return;
-    const [appts, txs, pats] = await Promise.all([
+    const [appts, txs, pats, screenings] = await Promise.all([
       fetchAppointments('patient', userProfile.uid),
       fetchTreatments('patient', userProfile.uid),
       fetchPatients('patient', userProfile.uid),
+      fetchMyCheckinScreenings(userProfile.uid),
     ]);
     setMyAppointments(appts);
     setMyTreatments(txs);
+    setMyScreenings(screenings);
     if (pats.length > 0) {
       setMyPatientProfile(pats[0]);
       setBookingForm((prev) => ({
@@ -391,6 +406,14 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setSelfCheckinOpen(true)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg whitespace-nowrap shrink-0"
+            >
+              <QrCode className="w-4 h-4" />
+              เช็กอินหน้าห้องฟัน
+            </button>
+            <button
+              type="button"
               onClick={() => setEligibilityModalOpen(true)}
               className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium bg-slate-800 border border-slate-700 rounded-lg hover:bg-slate-700 whitespace-nowrap shrink-0"
             >
@@ -434,6 +457,13 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
             className="flex-1 px-3 py-2 text-xs font-medium rounded-md whitespace-nowrap bg-teal-700 text-white"
           >
             จองคิวออนไลน์
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelfCheckinOpen(true)}
+            className="flex-1 px-3 py-2 text-xs font-medium rounded-md whitespace-nowrap bg-emerald-700 text-white"
+          >
+            เช็กอิน QR
           </button>
           <button
             type="button"
@@ -634,6 +664,54 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
                   deliveryMode="preview_simulation"
                   status="simulated"
                 />
+              )}
+
+              {/* Today's Self Check-in & Risk Screening Status */}
+              {myScreenings.filter((s) => s.screeningDate === todayDate && s.status !== 'cancelled').length > 0 && (
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <ShieldAlert className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+                      <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        สถานะเช็กอินและผลคัดกรองวันนี้ ({todayDate})
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelfCheckinOpen(true)}
+                      className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline whitespace-nowrap"
+                    >
+                      + เช็กอินเพิ่ม
+                    </button>
+                  </div>
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {myScreenings
+                      .filter((s) => s.screeningDate === todayDate && s.status !== 'cancelled')
+                      .map((scr) => (
+                        <div key={scr.id} className="py-3 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-3 text-xs">
+                          <div className="space-y-0.5">
+                            <div className="font-semibold text-slate-900 dark:text-slate-100">
+                              {scr.serviceType}
+                            </div>
+                            <div className="text-slate-500 dark:text-slate-400">
+                              {scr.riskSummary || `ระดับความปวด ${scr.painScore}/10`}
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            {scr.status === 'queued' && scr.assignedQueueNumber ? (
+                              <div className="font-mono font-bold text-teal-700 dark:text-teal-400 tabular-nums">
+                                คิว {scr.assignedQueueNumber} · {scr.assignedRoom || 'ห้องตรวจ 1'}
+                              </div>
+                            ) : (
+                              <div className="font-medium text-amber-700 dark:text-amber-400">
+                                ส่งคัดกรองแล้ว · รอเจ้าหน้าที่ออกบัตรคิว
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                </div>
               )}
 
               {activeSection === 'appointments' && (
@@ -875,6 +953,21 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
           await signInWithGoogle();
         }}
         onApplyEligibility={handleApplyEligibility}
+      />
+
+      <PatientSelfCheckinModal
+        open={selfCheckinOpen}
+        onClose={() => setSelfCheckinOpen(false)}
+        userProfile={userProfile}
+        patientProfile={myPatientProfile}
+        todayAppointments={myAppointments.filter((a) => a.appointmentDate === todayDate)}
+        onRequireSignIn={async () => {
+          await signInWithGoogle();
+        }}
+        onSubmitted={async () => {
+          setFeedback('ส่งข้อมูลเช็กอินและแบบคัดกรองความเสี่ยงถึงแผนกทันตกรรมเรียบร้อยแล้ว');
+          await loadPatientData();
+        }}
       />
     </div>
   );

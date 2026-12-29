@@ -1,4 +1,6 @@
 import {
+  DONPHUT_HOSPCODE,
+  NHSO_INSTYPE_MAP,
   PTTYPE_LABELS,
   type Appointment,
   type InventoryItem,
@@ -621,5 +623,331 @@ export function exportInventoryTransactionsToCsv(txs: InventoryTransaction[]): s
 
   return `\uFEFF${csvBody}\n`;
 }
+
+export type FortyThreeFileName = 'DENTAL' | 'PROCEDURE_OPD' | 'SERVICE' | 'CHARGE_OPD';
+
+export interface FortyThreeFilePreviewResult {
+  fileName: FortyThreeFileName;
+  description: string;
+  headers: string[];
+  rows: string[][];
+  rawText: string;
+}
+
+function toCompactDate(isoDate: string): string {
+  const cleaned = isoDate.replace(/[^0-9]/g, '');
+  return cleaned.length >= 8 ? cleaned.slice(0, 8) : new Date().toISOString().slice(0, 10).replace(/-/g, '');
+}
+
+function toCompactTime(timeStr?: string): string {
+  const cleaned = (timeStr || '09:00').replace(/[^0-9]/g, '');
+  return cleaned.padEnd(6, '0').slice(0, 6);
+}
+
+function formatDentistProviderCode(dentistName: string): string {
+  if (dentistName.includes('ธนากร')) return '109120001';
+  if (dentistName.includes('ปิยะนุช')) return '109120002';
+  if (dentistName.includes('กมลวรรณ')) return '109120003';
+  return '109120099';
+}
+
+export function buildFortyThreeFilePreview(
+  fileName: FortyThreeFileName,
+  treatments: TreatmentRecord[],
+  patients: PatientRecord[] = []
+): FortyThreeFilePreviewResult {
+  const patientMap = new Map<string, PatientRecord>();
+  for (const p of patients) {
+    patientMap.set(p.hn, p);
+  }
+
+  const nowStamp = `${toCompactDate(new Date().toISOString().slice(0, 10))}${new Date()
+    .toTimeString()
+    .slice(0, 8)
+    .replace(/:/g, '')}`;
+
+  if (fileName === 'DENTAL') {
+    const headers = [
+      'HOSPCODE',
+      'PID',
+      'SEQ',
+      'DATE_SERV',
+      'DENTTYPE',
+      'SERVPLACE',
+      'TEETH',
+      'NEED_FLUORIDE',
+      'NEED_SCALING',
+      'NEED_SEALANT',
+      'NEED_PFILLING',
+      'NEED_DFILLING',
+      'NEED_PEXTRACT',
+      'NEED_DEXTRACT',
+      'PROVIDER',
+      'D_UPDATE',
+      'CID',
+    ];
+
+    const rows = treatments.map((t) => {
+      const pat = patientMap.get(t.hn);
+      const dateServ = toCompactDate(t.visitDate);
+      const tooth = t.toothNumber && t.toothNumber !== 'All' ? t.toothNumber : '';
+      return [
+        DONPHUT_HOSPCODE,
+        t.hn,
+        t.vn,
+        dateServ,
+        '1',
+        '1',
+        tooth || '00',
+        t.category === 'ทันตกรรมป้องกัน' ? '1' : '2',
+        t.category === 'ขูดหินปูน' ? '1' : '2',
+        t.procedureName.includes('เคลือบหลุม') ? '1' : '2',
+        t.category === 'อุดฟัน' ? '1' : '0',
+        '0',
+        t.category === 'ถอนฟัน' ? '1' : '0',
+        '0',
+        formatDentistProviderCode(t.dentistName),
+        nowStamp,
+        pat?.cidMasked || '1-XXXX-XXXXX-XX-X',
+      ];
+    });
+
+    const rawText = [headers.join('|'), ...rows.map((r) => r.join('|'))].join('\n') + '\n';
+    return {
+      fileName,
+      description: 'แฟ้ม DENTAL — ข้อมูลสภาวะทันตสุขภาพและบริการทันตกรรมระดับบุคคล (43 แฟ้ม สนย./สปสช.)',
+      headers,
+      rows,
+      rawText,
+    };
+  }
+
+  if (fileName === 'PROCEDURE_OPD') {
+    const headers = [
+      'HOSPCODE',
+      'PID',
+      'SEQ',
+      'DATE_SERV',
+      'CLINIC',
+      'PROCEDCODE',
+      'SERVPRICE',
+      'PROVIDER',
+      'D_UPDATE',
+      'CID',
+    ];
+
+    const rows = treatments.map((t) => {
+      const pat = patientMap.get(t.hn);
+      return [
+        DONPHUT_HOSPCODE,
+        t.hn,
+        t.vn,
+        toCompactDate(t.visitDate),
+        '00400',
+        t.tmCode || '2330010',
+        Number(t.fee ?? 0).toFixed(2),
+        formatDentistProviderCode(t.dentistName),
+        nowStamp,
+        pat?.cidMasked || '1-XXXX-XXXXX-XX-X',
+      ];
+    });
+
+    const rawText = [headers.join('|'), ...rows.map((r) => r.join('|'))].join('\n') + '\n';
+    return {
+      fileName,
+      description: 'แฟ้ม PROCEDURE_OPD — รหัสหัตถการทันตกรรมผู้ป่วยนอก (ICD-10-TM / รหัสกรมบัญชีกลาง)',
+      headers,
+      rows,
+      rawText,
+    };
+  }
+
+  if (fileName === 'SERVICE') {
+    const headers = [
+      'HOSPCODE',
+      'PID',
+      'HN',
+      'SEQ',
+      'DATE_SERV',
+      'TIME_SERV',
+      'LOCATION',
+      'INTIME',
+      'INSTYPE',
+      'MAIN',
+      'CHIEFCOMP',
+      'SERVPLACE',
+      'PRICE',
+      'PAYPRICE',
+      'ACTUALPAY',
+      'D_UPDATE',
+      'CID',
+    ];
+
+    const rows = treatments.map((t) => {
+      const pat = patientMap.get(t.hn);
+      const instype = NHSO_INSTYPE_MAP[t.pttype]?.instype || '0100';
+      const price = Number(t.fee ?? 0);
+      const selfPay = t.pttype === 'SELF' ? price : 0;
+      return [
+        DONPHUT_HOSPCODE,
+        t.hn,
+        t.hn,
+        t.vn,
+        toCompactDate(t.visitDate),
+        toCompactTime(t.visitTime),
+        '1',
+        '1',
+        instype,
+        DONPHUT_HOSPCODE,
+        t.procedureName.slice(0, 60),
+        '1',
+        price.toFixed(2),
+        selfPay.toFixed(2),
+        selfPay.toFixed(2),
+        nowStamp,
+        pat?.cidMasked || '1-XXXX-XXXXX-XX-X',
+      ];
+    });
+
+    const rawText = [headers.join('|'), ...rows.map((r) => r.join('|'))].join('\n') + '\n';
+    return {
+      fileName,
+      description: 'แฟ้ม SERVICE — ข้อมูลการมารับบริการและรหัสสิทธิการรักษา (INSTYPE) ส่งเบิก สปสช.',
+      headers,
+      rows,
+      rawText,
+    };
+  }
+
+  const headers = [
+    'HOSPCODE',
+    'PID',
+    'SEQ',
+    'DATE_SERV',
+    'CLINIC',
+    'CHARGEITEM',
+    'CHARGELIST',
+    'QUANTITY',
+    'INSTYPE',
+    'COST',
+    'PRICE',
+    'PAYPRICE',
+    'D_UPDATE',
+    'CID',
+  ];
+
+  const rows = treatments.map((t) => {
+    const pat = patientMap.get(t.hn);
+    const instype = NHSO_INSTYPE_MAP[t.pttype]?.instype || '0100';
+    const price = Number(t.fee ?? 0);
+    const selfPay = t.pttype === 'SELF' ? price : 0;
+    return [
+      DONPHUT_HOSPCODE,
+      t.hn,
+      t.vn,
+      toCompactDate(t.visitDate),
+      '00400',
+      '12',
+      t.tmCode || '2330010',
+      '1',
+      instype,
+      (price * 0.65).toFixed(2),
+      price.toFixed(2),
+      selfPay.toFixed(2),
+      nowStamp,
+      pat?.cidMasked || '1-XXXX-XXXXX-XX-X',
+    ];
+  });
+
+  const rawText = [headers.join('|'), ...rows.map((r) => r.join('|'))].join('\n') + '\n';
+  return {
+    fileName,
+    description: 'แฟ้ม CHARGE_OPD — รายการค่าใช้จ่ายและต้นทุนบริการผู้ป่วยนอกแยกตามรหัสสิทธิ',
+    headers,
+    rows,
+    rawText,
+  };
+}
+
+export function exportNhsoClaimSummaryCsv(
+  treatments: TreatmentRecord[],
+  periodLabel: string,
+  preparedBy: string
+): string {
+  const lines: string[] = [];
+  const pushRow = (cols: Array<string | number>) => {
+    lines.push(cols.map(sanitizeCsvCell).join(','));
+  };
+
+  pushRow(['รายงานสรุปส่งเบิกชดเชยค่าบริการทันตกรรม (สปสช. / สปส. / กรมบัญชีกลาง)']);
+  pushRow(['หน่วยบริการ', `โรงพยาบาลดอนพุด (HOSPCODE ${DONPHUT_HOSPCODE})`]);
+  pushRow(['ช่วงเวลาที่ส่งเบิก', periodLabel]);
+  pushRow(['ผู้จัดทำรายงาน', preparedBy]);
+  lines.push('');
+
+  pushRow(['รหัสสิทธิ 43 แฟ้ม (INSTYPE)', 'ชื่อกองทุนสิทธิ', 'จำนวนรายการ', 'มูลค่ารวม (บาท)', 'ยอดขอเบิกชดเชยประมาณการ (บาท)', 'นโยบายการเบิก']);
+
+  const fundCodes: PtTypeCode[] = ['UC', 'SSS', 'OFC', 'SELF', 'OTHER'];
+  for (const code of fundCodes) {
+    const matched = treatments.filter((t) => t.pttype === code);
+    const totalFee = matched.reduce((sum, t) => sum + Number(t.fee ?? 0), 0);
+    const reimbursable =
+      code === 'UC' || code === 'OFC'
+        ? totalFee
+        : code === 'SSS'
+          ? Math.min(totalFee, matched.length * 900)
+          : 0;
+    const meta = NHSO_INSTYPE_MAP[code];
+    pushRow([
+      meta.instype,
+      meta.fundLabel,
+      matched.length,
+      totalFee,
+      reimbursable,
+      meta.reimbursablePolicy,
+    ]);
+  }
+  lines.push('');
+
+  pushRow(['รายละเอียดรายการส่งเบิก (เรียงตามวันที่)']);
+  pushRow([
+    'HOSPCODE',
+    'DATE_SERV',
+    'VN/SEQ',
+    'HN',
+    'ผู้รับบริการ',
+    'INSTYPE',
+    'สิทธิ์',
+    'ICD-10',
+    'PROCEDCODE',
+    'ซี่ฟัน',
+    'หัตถการ',
+    'ค่าบริการ(บาท)',
+    'ความสมบูรณ์ 43 แฟ้ม',
+  ]);
+
+  for (const t of treatments) {
+    const instype = NHSO_INSTYPE_MAP[t.pttype]?.instype || '0100';
+    const isComplete = Boolean(t.hn && t.vn && t.icd10 && t.tmCode);
+    pushRow([
+      DONPHUT_HOSPCODE,
+      t.visitDate,
+      t.vn,
+      t.hn,
+      t.patientName,
+      instype,
+      PTTYPE_LABELS[t.pttype] || t.pttype,
+      t.icd10 || '-',
+      t.tmCode || '-',
+      t.toothNumber || 'All',
+      t.procedureName,
+      Number(t.fee ?? 0),
+      isComplete ? 'ผ่านเกณฑ์' : 'ขาดรหัส ICD/TM',
+    ]);
+  }
+
+  return `\uFEFF${lines.join('\n')}\n`;
+}
+
 
 

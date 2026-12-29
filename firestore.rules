@@ -147,7 +147,7 @@ service cloud.firestore {
 
     function isValidQueue(data) {
       return data.keys().hasAll(['queueNumber', 'queueDate', 'hn', 'patientName', 'serviceType', 'roomNumber', 'priority', 'status', 'lineNotified', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['queueNumber', 'queueDate', 'hn', 'patientName', 'patientUid', 'pttype', 'serviceType', 'roomNumber', 'dentistName', 'priority', 'status', 'lineUserId', 'lineNotified', 'waitMinutes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['queueNumber', 'queueDate', 'hn', 'patientName', 'patientUid', 'pttype', 'serviceType', 'roomNumber', 'dentistName', 'priority', 'status', 'lineUserId', 'lineNotified', 'waitMinutes', 'riskLevel', 'medicalAlert', 'createdAt', 'updatedAt'])
         && isNonEmptyStr(data.queueNumber, 16)
         && isNonEmptyStr(data.queueDate, 20)
         && isNonEmptyStr(data.hn, 20)
@@ -162,6 +162,8 @@ service cloud.firestore {
         && (!('lineUserId' in data) || isStr(data.lineUserId, 64))
         && data.lineNotified is bool
         && (!('waitMinutes' in data) || (data.waitMinutes is number && data.waitMinutes >= 0 && data.waitMinutes <= 1440))
+        && (!('riskLevel' in data) || data.riskLevel in ['low', 'moderate', 'high'])
+        && (!('medicalAlert' in data) || isStr(data.medicalAlert, 250))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -243,6 +245,34 @@ service cloud.firestore {
         && (!('note' in data) || isStr(data.note, 300))
         && isValidId(data.recordedByUid)
         && data.createdAt is timestamp;
+    }
+
+    function isValidCheckinScreening(data) {
+      return data.keys().hasAll(['screeningDate', 'hn', 'patientName', 'serviceType', 'painScore', 'hasDrugAllergy', 'takesAnticoagulant', 'hasUncontrolledChronic', 'isPregnant', 'hasFeverOrSwelling', 'riskLevel', 'status', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['screeningDate', 'hn', 'patientName', 'phone', 'pttype', 'appointmentId', 'serviceType', 'chiefComplaint', 'painScore', 'hasDrugAllergy', 'allergyDetail', 'takesAnticoagulant', 'hasUncontrolledChronic', 'isPregnant', 'hasFeverOrSwelling', 'riskLevel', 'riskSummary', 'status', 'assignedQueueNumber', 'assignedRoom', 'ownerUid', 'createdAt', 'updatedAt'])
+        && isNonEmptyStr(data.screeningDate, 20)
+        && isNonEmptyStr(data.hn, 20)
+        && isNonEmptyStr(data.patientName, 160)
+        && (!('phone' in data) || isStr(data.phone, 25))
+        && (!('pttype' in data) || data.pttype in ['UC', 'SSS', 'OFC', 'SELF', 'OTHER'])
+        && (!('appointmentId' in data) || isStr(data.appointmentId, 128))
+        && isNonEmptyStr(data.serviceType, 80)
+        && (!('chiefComplaint' in data) || isStr(data.chiefComplaint, 300))
+        && data.painScore is number && data.painScore >= 0 && data.painScore <= 10
+        && data.hasDrugAllergy is bool
+        && (!('allergyDetail' in data) || isStr(data.allergyDetail, 200))
+        && data.takesAnticoagulant is bool
+        && data.hasUncontrolledChronic is bool
+        && data.isPregnant is bool
+        && data.hasFeverOrSwelling is bool
+        && data.riskLevel in ['low', 'moderate', 'high']
+        && (!('riskSummary' in data) || isStr(data.riskSummary, 250))
+        && data.status in ['submitted', 'queued', 'cancelled']
+        && (!('assignedQueueNumber' in data) || isStr(data.assignedQueueNumber, 16))
+        && (!('assignedRoom' in data) || isStr(data.assignedRoom, 40))
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // --- Collection Rules ---
@@ -489,6 +519,40 @@ service cloud.firestore {
         && existsAfter(/databases/$(database)/documents/dental_inventory/$(incoming().itemId));
       allow update: if false;
       allow delete: if isValidId(txId) && isAdmin();
+    }
+
+    match /checkin_screenings/{screeningId} {
+      allow get: if isValidId(screeningId) && (isStaff() || (isVerified() && existing().ownerUid == request.auth.uid));
+      allow list: if isStaff() || (isVerified() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(screeningId)
+        && isValidCheckinScreening(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isStaff()
+          || (incoming().ownerUid == request.auth.uid && incoming().status == 'submitted')
+        );
+      allow update: if isVerified()
+        && isValidId(screeningId)
+        && isValidCheckinScreening(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isStaff()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignedQueueNumber', 'assignedRoom', 'updatedAt'])
+          )
+          || (
+            existing().ownerUid == request.auth.uid
+            && existing().status == 'submitted'
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(screeningId) && isAdmin();
     }
   }
 }

@@ -106,6 +106,8 @@ export interface QueueItem {
   lineUserId?: string;
   lineNotified: boolean;
   waitMinutes?: number;
+  riskLevel?: ScreeningRiskLevel;
+  medicalAlert?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -443,4 +445,171 @@ export interface InventoryTransaction {
   createdAt?: unknown;
 }
 
+export type ScreeningRiskLevel = 'low' | 'moderate' | 'high';
+
+export type CheckinScreeningStatus = 'submitted' | 'queued' | 'cancelled';
+
+export interface CheckinScreening {
+  id?: string;
+  screeningDate: string;
+  hn: string;
+  patientName: string;
+  phone?: string;
+  pttype?: PtTypeCode;
+  appointmentId?: string;
+  serviceType: string;
+  chiefComplaint?: string;
+  painScore: number;
+  hasDrugAllergy: boolean;
+  allergyDetail?: string;
+  takesAnticoagulant: boolean;
+  hasUncontrolledChronic: boolean;
+  isPregnant: boolean;
+  hasFeverOrSwelling: boolean;
+  riskLevel: ScreeningRiskLevel;
+  riskSummary?: string;
+  status: CheckinScreeningStatus;
+  assignedQueueNumber?: string;
+  assignedRoom?: string;
+  ownerUid: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ProcedureSupplyRule {
+  preferredItemCode: string;
+  keywordMatch: string;
+  defaultQty: number;
+  label: string;
+}
+
+export interface ProcedureAutomationPreset {
+  tmCode: string;
+  consumables: ProcedureSupplyRule[];
+  followUpDays: number;
+  followUpService: string;
+  followUpReason: string;
+}
+
+export const PROCEDURE_AUTOMATION_PRESETS: Record<string, ProcedureAutomationPreset> = {
+  '2330010': {
+    tmCode: '2330010',
+    consumables: [
+      { preferredItemCode: 'PPE-GLOVE-M', keywordMatch: 'ถุงมือ', defaultQty: 1, label: 'ถุงมือตรวจโรค' },
+      { preferredItemCode: 'CSSD-POUCH-M', keywordMatch: 'ซองพลาสติกปราศจากเชื้อ', defaultQty: 1, label: 'ซองปราศจากเชื้อชุดตรวจ' },
+    ],
+    followUpDays: 180,
+    followUpService: 'ตรวจสุขภาพช่องปากและวางแผนการรักษา',
+    followUpReason: 'นัดตรวจสุขภาพช่องปากประจำ 6 เดือน',
+  },
+  '2330020': {
+    tmCode: '2330020',
+    consumables: [
+      { preferredItemCode: 'PPE-GLOVE-M', keywordMatch: 'ถุงมือ', defaultQty: 1, label: 'ถุงมือตรวจโรค' },
+      { preferredItemCode: 'MED-CHX-012', keywordMatch: 'Chlorhexidine', defaultQty: 1, label: 'น้ำยาบ้วนปาก Chlorhexidine' },
+      { preferredItemCode: 'INST-SCALER-G1', keywordMatch: 'หัวขูดหินปูน', defaultQty: 1, label: 'หัวขูดหินปูนปลอดเชื้อ' },
+    ],
+    followUpDays: 180,
+    followUpService: 'ขูดหินปูนทั้งปาก (Scaling)',
+    followUpReason: 'นัดขูดหินปูนและตรวจสุขภาพเหงือกทุก 6 เดือน',
+  },
+  '2377010': {
+    tmCode: '2377010',
+    consumables: [
+      { preferredItemCode: 'MAT-COMP-A2', keywordMatch: 'Composite', defaultQty: 1, label: 'วัสดุอุดฟัน Composite Resin' },
+      { preferredItemCode: 'MAT-ETCH-37', keywordMatch: 'Phosphoric', defaultQty: 1, label: 'น้ำยากัดผิวฟัน Acid Etch' },
+      { preferredItemCode: 'PPE-GLOVE-M', keywordMatch: 'ถุงมือ', defaultQty: 1, label: 'ถุงมือตรวจโรค' },
+    ],
+    followUpDays: 180,
+    followUpService: 'ตรวจสุขภาพช่องปากและวางแผนการรักษา',
+    followUpReason: 'นัดตรวจเช็กวัสดุอุดฟันและสุขภาพช่องปาก 6 เดือน',
+  },
+  '2377020': {
+    tmCode: '2377020',
+    consumables: [
+      { preferredItemCode: 'MAT-GI-01', keywordMatch: 'Glass Ionomer', defaultQty: 1, label: 'วัสดุรองพื้น/อุดฟัน GIC' },
+      { preferredItemCode: 'PPE-GLOVE-M', keywordMatch: 'ถุงมือ', defaultQty: 1, label: 'ถุงมือตรวจโรค' },
+    ],
+    followUpDays: 180,
+    followUpService: 'ตรวจสุขภาพช่องปากและวางแผนการรักษา',
+    followUpReason: 'นัดขัดแต่งและตรวจติดตามวัสดุอุดฟัน',
+  },
+  '2378010': {
+    tmCode: '2378010',
+    consumables: [
+      { preferredItemCode: 'MED-LIDO-2', keywordMatch: 'Lidocaine', defaultQty: 1, label: 'ยาชาเฉพาะที่ Lidocaine 2%' },
+      { preferredItemCode: 'PPE-GLOVE-M', keywordMatch: 'ถุงมือ', defaultQty: 1, label: 'ถุงมือตรวจโรค' },
+      { preferredItemCode: 'CSSD-POUCH-M', keywordMatch: 'ซองพลาสติกปราศจากเชื้อ', defaultQty: 1, label: 'ชุดคีมถอนฟันปลอดเชื้อ' },
+    ],
+    followUpDays: 7,
+    followUpService: 'ตรวจสุขภาพช่องปากและวางแผนการรักษา',
+    followUpReason: 'นัดตรวจแผลหลังถอนฟัน 7 วัน',
+  },
+  '2378020': {
+    tmCode: '2378020',
+    consumables: [
+      { preferredItemCode: 'MED-LIDO-2', keywordMatch: 'Lidocaine', defaultQty: 1, label: 'ยาชาเฉพาะที่ Lidocaine 2%' },
+      { preferredItemCode: 'MED-CHX-012', keywordMatch: 'Chlorhexidine', defaultQty: 1, label: 'น้ำยาบ้วนปากฆ่าเชื้อ' },
+      { preferredItemCode: 'CSSD-POUCH-M', keywordMatch: 'ซองพลาสติกปราศจากเชื้อ', defaultQty: 1, label: 'ชุดผ่าตัดฟันคุดปลอดเชื้อ' },
+      { preferredItemCode: 'PPE-GLOVE-M', keywordMatch: 'ถุงมือ', defaultQty: 1, label: 'ถุงมือตรวจโรค' },
+    ],
+    followUpDays: 7,
+    followUpService: 'ตรวจสุขภาพช่องปากและวางแผนการรักษา',
+    followUpReason: 'นัดตัดไหมและตรวจแผลผ่าฟันคุด 7 วัน',
+  },
+  '2379010': {
+    tmCode: '2379010',
+    consumables: [
+      { preferredItemCode: 'MED-LIDO-2', keywordMatch: 'Lidocaine', defaultQty: 1, label: 'ยาชาเฉพาะที่ Lidocaine 2%' },
+      { preferredItemCode: 'MAT-GI-01', keywordMatch: 'Glass Ionomer', defaultQty: 1, label: 'วัสดุอุดชั่วคราว GIC' },
+      { preferredItemCode: 'PPE-GLOVE-M', keywordMatch: 'ถุงมือ', defaultQty: 1, label: 'ถุงมือตรวจโรค' },
+    ],
+    followUpDays: 14,
+    followUpService: 'รักษารากฟัน (Endodontic Treatment)',
+    followUpReason: 'นัดล้างคลองรากฟันและเปลี่ยนยาต่อเนื่อง 14 วัน',
+  },
+  '2330110': {
+    tmCode: '2330110',
+    consumables: [
+      { preferredItemCode: 'MAT-ETCH-37', keywordMatch: 'Phosphoric', defaultQty: 1, label: 'น้ำยากัดผิวฟัน Acid Etch' },
+      { preferredItemCode: 'PPE-GLOVE-M', keywordMatch: 'ถุงมือ', defaultQty: 1, label: 'ถุงมือตรวจโรค' },
+    ],
+    followUpDays: 180,
+    followUpService: 'เคลือบหลุมร่องฟัน / เคลือบฟลูออไรด์',
+    followUpReason: 'นัดเคลือบฟลูออไรด์/ตรวจหลุมร่องฟันซ้ำ 6 เดือน',
+  },
+};
+
+export const DONPHUT_HOSPCODE = '10912';
+
+export const NHSO_INSTYPE_MAP: Record<
+  PtTypeCode,
+  { instype: string; fundLabel: string; reimbursablePolicy: string }
+> = {
+  UC: {
+    instype: '0100',
+    fundLabel: 'กองทุนหลักประกันสุขภาพแห่งชาติ (สปสช. / UCS)',
+    reimbursablePolicy: 'เบิกตามรายการ Fee Schedule / PPFS สปสช.',
+  },
+  SSS: {
+    instype: '4200',
+    fundLabel: 'กองทุนประกันสังคม (สปส. / วงเงิน 900 บ./ปี)',
+    reimbursablePolicy: 'เบิกจ่ายตรงไม่เกิน 900 บาท/ปีปฏิทิน',
+  },
+  OFC: {
+    instype: '1100',
+    fundLabel: 'สิทธิสวัสดิการข้าราชการ (เบิกจ่ายตรง กรมบัญชีกลาง)',
+    reimbursablePolicy: 'เบิกจ่ายตรงตามอัตรา CMI / กรมบัญชีกลาง',
+  },
+  SELF: {
+    instype: '9100',
+    fundLabel: 'ชำระเงินเอง (Out-of-Pocket)',
+    reimbursablePolicy: 'เรียกเก็บตามอัตราค่าบริการโรงพยาบาล',
+  },
+  OTHER: {
+    instype: '9900',
+    fundLabel: 'สิทธิอื่นๆ / อปท. / พรบ.',
+    reimbursablePolicy: 'เรียกเก็บตามหน่วยงานต้นสังกัด',
+  },
+};
 

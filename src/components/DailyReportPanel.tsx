@@ -14,6 +14,7 @@ import {
   DENTIST_ROSTER,
   PTTYPE_LABELS,
   type Appointment,
+  type PatientRecord,
   type PtTypeCode,
   type QueueItem,
   type TreatmentCategory,
@@ -22,6 +23,7 @@ import {
 import { fetchReportDataForMonth, todayIsoDate } from '../lib/dentalService';
 import { exportExecutiveDailySummaryCsv, exportTreatmentsToCsv } from '../lib/hosxpCsv';
 import { ExecutiveReportPrintModal } from './ExecutiveReportPrintModal';
+import { NhsoClaimExportPanel } from './NhsoClaimExportPanel';
 
 interface DailyReportPanelProps {
   selectedDate: string;
@@ -29,6 +31,7 @@ interface DailyReportPanelProps {
   queues: QueueItem[];
   treatments: TreatmentRecord[];
   appointments: Appointment[];
+  patients?: PatientRecord[];
   totalRegistryCounts: { patients: number; treatments: number; appointments: number };
   preparedByName?: string;
 }
@@ -143,11 +146,13 @@ export const DailyReportPanel: React.FC<DailyReportPanelProps> = ({
   queues,
   treatments,
   appointments,
+  patients = [],
   totalRegistryCounts,
   preparedByName = 'หัวหน้ากลุ่มงานทันตกรรม',
 }) => {
   const [todayDate] = React.useState(() => todayIsoDate());
   const [reportMode, setReportMode] = React.useState<'daily' | 'monthly'>('daily');
+  const [reportSection, setReportSection] = React.useState<'overview' | 'nhso43'>('overview');
   const [selectedMonth, setSelectedMonth] = React.useState(() => selectedDate.slice(0, 7));
   const [dentistFilter, setDentistFilter] = React.useState<string>('all');
   const [ledgerSearch, setLedgerSearch] = React.useState('');
@@ -658,30 +663,57 @@ export const DailyReportPanel: React.FC<DailyReportPanelProps> = ({
             </p>
           </div>
 
-          {/* Segmented Daily / Monthly Toggle */}
-          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shrink-0">
-            <button
-              type="button"
-              onClick={() => setReportMode('daily')}
-              className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                reportMode === 'daily'
-                  ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              รายงานรายวัน
-            </button>
-            <button
-              type="button"
-              onClick={() => setReportMode('monthly')}
-              className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                reportMode === 'monthly'
-                  ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              รายงานรายเดือน
-            </button>
+          {/* Segmented Daily / Monthly + Report View Toggle */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shrink-0">
+              <button
+                type="button"
+                onClick={() => setReportSection('overview')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  reportSection === 'overview'
+                    ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                ภาพรวมสถิติ & กราฟ
+              </button>
+              <button
+                type="button"
+                onClick={() => setReportSection('nhso43')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  reportSection === 'nhso43'
+                    ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                ส่งเบิก สปสช. & 43 แฟ้ม
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shrink-0">
+              <button
+                type="button"
+                onClick={() => setReportMode('daily')}
+                className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  reportMode === 'daily'
+                    ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                รายงานรายวัน
+              </button>
+              <button
+                type="button"
+                onClick={() => setReportMode('monthly')}
+                className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  reportMode === 'monthly'
+                    ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                รายงานรายเดือน
+              </button>
+            </div>
           </div>
         </div>
 
@@ -764,32 +796,36 @@ export const DailyReportPanel: React.FC<DailyReportPanelProps> = ({
               รีเฟรช
             </button>
 
-            <button
-              type="button"
-              onClick={handleDownloadTreatmentsCsv}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-              CSV รายการหัตถการ
-            </button>
+            {reportSection === 'overview' && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleDownloadTreatmentsCsv}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                  CSV รายการหัตถการ
+                </button>
 
-            <button
-              type="button"
-              onClick={handleDownloadExecutiveCsv}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors whitespace-nowrap shrink-0"
-            >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-              ส่งออก CSV ผู้บริหาร
-            </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadExecutiveCsv}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                  ส่งออก CSV ผู้บริหาร
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setShowExecutivePrint(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Printer className="w-4 h-4" />
-              พิมพ์รายงานผู้บริหาร (A4)
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setShowExecutivePrint(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Printer className="w-4 h-4" />
+                  พิมพ์รายงานผู้บริหาร (A4)
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -801,7 +837,20 @@ export const DailyReportPanel: React.FC<DailyReportPanelProps> = ({
         </div>
       )}
 
-      <div className={showExecutivePrint ? 'space-y-6 no-print' : 'space-y-6'}>
+      {reportSection === 'nhso43' ? (
+        <NhsoClaimExportPanel
+          treatments={scopedTreatments}
+          patients={patients}
+          periodLabel={
+            reportMode === 'daily'
+              ? `${formatThaiShortDate(selectedDate)} (${selectedDate})`
+              : `${formatThaiMonth(selectedMonth)} (${selectedMonth})`
+          }
+          periodFileSlug={reportMode === 'daily' ? selectedDate : selectedMonth}
+          preparedBy={preparedByName}
+        />
+      ) : (
+        <div className={showExecutivePrint ? 'space-y-6 no-print' : 'space-y-6'}>
       {/* Print Header */}
       <div className="hidden print:block border-b border-slate-300 pb-4 mb-4">
         <h1 className="text-xl font-bold text-slate-900">
@@ -1549,6 +1598,7 @@ export const DailyReportPanel: React.FC<DailyReportPanelProps> = ({
         )}
       </div>
       </div>
+      )}
 
       <ExecutiveReportPrintModal
         isOpen={showExecutivePrint}

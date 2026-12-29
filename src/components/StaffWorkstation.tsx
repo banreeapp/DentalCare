@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Bell,
   CalendarCheck,
+  CalendarPlus,
   CheckCircle2,
   ClipboardList,
   Database,
@@ -12,8 +13,10 @@ import {
   Moon,
   Package,
   Plus,
+  QrCode,
   Search,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Stethoscope,
   Sun,
@@ -23,12 +26,14 @@ import {
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType, signOutAccount } from '../lib/firebase';
 import {
+  addDaysToIsoDate,
   createAppointment,
   createTreatmentRecord,
   deleteQueueAtomic,
   enqueuePatientAtomic,
   fetchAllUsersForAdmin,
   fetchAppointments,
+  fetchDentalInventory,
   fetchIntegrationSettings,
   fetchLineLogs,
   fetchPatients,
@@ -36,6 +41,8 @@ import {
   getTotalCollectionCounts,
   importHosxpBatch,
   logLineNotification,
+  markCheckinScreeningQueued,
+  recordInventoryTransactionAtomic,
   saveIntegrationSettings,
   savePatientRecord,
   seedDonPhutSampleData,
@@ -60,10 +67,13 @@ import {
   DENTAL_PROCEDURE_CATALOG,
   DENTAL_ROOMS,
   DENTIST_ROSTER,
+  PROCEDURE_AUTOMATION_PRESETS,
   PTTYPE_LABELS,
   TIME_SLOTS,
   type Appointment,
+  type CheckinScreening,
   type IntegrationSetting,
+  type InventoryItem,
   type LineNotificationLog,
   type PatientRecord,
   type PtTypeCode,
@@ -79,6 +89,7 @@ import { DailyReportPanel } from './DailyReportPanel';
 import { AppointmentScheduleBoard } from './AppointmentScheduleBoard';
 import { HosxpIntegrationPanel } from './HosxpIntegrationPanel';
 import { DentalInventoryPanel } from './DentalInventoryPanel';
+import { QrCheckinPosterModal } from './QrCheckinPosterModal';
 
 type StaffTab = 'queue' | 'clinical' | 'appointments' | 'inventory' | 'integrations' | 'reports';
 
@@ -190,6 +201,26 @@ export const StaffWorkstation: React.FC<StaffWorkstationProps> = ({
   const [txFee, setTxFee] = React.useState<number>(DENTAL_PROCEDURE_CATALOG[0].defaultFee);
   const [txNote, setTxNote] = React.useState('');
 
+  // Inventory & Check-in Screenings & Follow-up Recall automation state
+  const [inventoryItems, setInventoryItems] = React.useState<InventoryItem[]>([]);
+  const [todayScreenings, setTodayScreenings] = React.useState<CheckinScreening[]>([]);
+  const [showQrPosterModal, setShowQrPosterModal] = React.useState(false);
+  const [txDispenseRoom, setTxDispenseRoom] = React.useState(DENTAL_ROOMS[0]);
+  const [autoDeductSelection, setAutoDeductSelection] = React.useState<
+    Record<string, { enabled: boolean; qty: number }>
+  >({});
+  const [autoFollowUpEnabled, setAutoFollowUpEnabled] = React.useState(true);
+  const [followUpDate, setFollowUpDate] = React.useState(() =>
+    addDaysToIsoDate(todayDate, 180)
+  );
+  const [followUpSlot, setFollowUpSlot] = React.useState(TIME_SLOTS[0]);
+  const [followUpService, setFollowUpService] = React.useState(
+    DENTAL_PROCEDURE_CATALOG[0].procedureName
+  );
+  const [followUpNote, setFollowUpNote] = React.useState(
+    'นัดตรวจสุขภาพช่องปากประจำ 6 เดือน'
+  );
+
   // Appointments state
   const [apptFilter, setApptFilter] = React.useState<'all' | Appointment['status']>('all');
   const [showNewApptForm, setShowNewApptForm] = React.useState(false);
@@ -219,20 +250,23 @@ export const StaffWorkstation: React.FC<StaffWorkstationProps> = ({
   const loadCoreData = React.useCallback(async () => {
     setLoading(true);
     try {
-      const [pList, tList, aList, logs, counts, srvStatus, savedSetting] = await Promise.all([
-        fetchPatients(userProfile.role, userProfile.uid),
-        fetchTreatments(userProfile.role, userProfile.uid),
-        fetchAppointments(userProfile.role, userProfile.uid),
-        fetchLineLogs(),
-        getTotalCollectionCounts(),
-        fetchServerIntegrationStatus(),
-        fetchIntegrationSettings(),
-      ]);
+      const [pList, tList, aList, logs, counts, srvStatus, savedSetting, invList] =
+        await Promise.all([
+          fetchPatients(userProfile.role, userProfile.uid),
+          fetchTreatments(userProfile.role, userProfile.uid),
+          fetchAppointments(userProfile.role, userProfile.uid),
+          fetchLineLogs(),
+          getTotalCollectionCounts(),
+          fetchServerIntegrationStatus(),
+          fetchIntegrationSettings(),
+          fetchDentalInventory(),
+        ]);
       setPatients(pList);
       setTreatments(tList);
       setAppointments(aList);
       setLineLogs(logs);
       setTotalCounts(counts);
+      setInventoryItems(invList);
       if (srvStatus) setServerStatus(srvStatus);
       if (savedSetting) setIntegrationSetting(savedSetting);
       if (pList.length > 0 && !selectedPatient) {
@@ -274,6 +308,82 @@ export const StaffWorkstation: React.FC<StaffWorkstationProps> = ({
     return unsubscribe;
   }, [todayDate]);
 
+  // Real-time QR self check-in screenings listener for today
+  React.useEffect(() => {
+    const q = query(
+      collection(db, 'checkin_screenings'),
+      where('screeningDate', '==', todayDate),
+      limit(50)
+    );
+    const unsubscribe = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as CheckinScreening),
+        }));
+        setTodayScreenings(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'checkin_screenings');
+      }
+    );
+    return unsubscribe;
+  }, [todayDate]);
+
+  // Matched inventory supply kit for the currently selected dental procedure
+  const matchedSupplyKit = React.useMemo(() => {
+    const proc = DENTAL_PROCEDURE_CATALOG[txCatalogIdx];
+    const preset = PROCEDURE_AUTOMATION_PRESETS[proc.tmCode];
+    if (!preset || inventoryItems.length === 0) return [];
+    const results: Array<{
+      ruleLabel: string;
+      defaultQty: number;
+      item: InventoryItem;
+    }> = [];
+    const seenIds = new Set<string>();
+    for (const rule of preset.consumables) {
+      const found =
+        inventoryItems.find((inv) => inv.itemCode === rule.preferredItemCode) ||
+        inventoryItems.find(
+          (inv) =>
+            inv.name.toLowerCase().includes(rule.keywordMatch.toLowerCase()) ||
+            inv.itemCode.toLowerCase().includes(rule.keywordMatch.toLowerCase())
+        );
+      if (found) {
+        const key = found.id || found.itemCode;
+        if (!seenIds.has(key)) {
+          seenIds.add(key);
+          results.push({
+            ruleLabel: rule.label,
+            defaultQty: rule.defaultQty,
+            item: found,
+          });
+        }
+      }
+    }
+    return results;
+  }, [txCatalogIdx, inventoryItems]);
+
+  React.useEffect(() => {
+    const proc = DENTAL_PROCEDURE_CATALOG[txCatalogIdx];
+    const preset = PROCEDURE_AUTOMATION_PRESETS[proc.tmCode];
+    if (preset) {
+      setFollowUpDate(addDaysToIsoDate(todayDate, preset.followUpDays));
+      setFollowUpService(preset.followUpService);
+      setFollowUpNote(preset.followUpReason);
+    }
+    const nextSel: Record<string, { enabled: boolean; qty: number }> = {};
+    for (const entry of matchedSupplyKit) {
+      const key = entry.item.id || entry.item.itemCode;
+      nextSel[key] = {
+        enabled: entry.item.currentQty >= entry.defaultQty,
+        qty: entry.defaultQty,
+      };
+    }
+    setAutoDeductSelection(nextSel);
+  }, [txCatalogIdx, matchedSupplyKit, todayDate]);
+
   const nextQueueNumber = React.useMemo(() => {
     const maxNum = queues.reduce((max, q) => {
       const m = q.queueNumber.match(/\d+/);
@@ -307,6 +417,54 @@ export const StaffWorkstation: React.FC<StaffWorkstationProps> = ({
       notify('success', `ออกบัตรคิวหมายเลข ${nextQueueNumber} และอัปเดตหน้าจอ TV แล้ว`);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'ไม่สามารถสร้างคิวได้');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleAcceptSelfCheckin = async (scr: CheckinScreening) => {
+    if (!scr.id) return;
+    setBusyAction(true);
+    try {
+      const matchedPatient = patients.find((p) => p.hn === scr.hn);
+      const assignedRoom =
+        scr.riskLevel === 'high' ? DENTAL_ROOMS[2] || DENTAL_ROOMS[0] : DENTAL_ROOMS[0];
+      const priority: QueuePriority =
+        scr.riskLevel === 'high' ? 'urgent' : scr.isPregnant ? 'elderly' : 'normal';
+      const alertText = scr.riskSummary
+        ? `${scr.riskSummary}${scr.chiefComplaint ? ` (${scr.chiefComplaint})` : ''}`
+        : scr.chiefComplaint || '';
+
+      await enqueuePatientAtomic({
+        queueNumber: nextQueueNumber,
+        queueDate: todayDate,
+        hn: scr.hn,
+        patientName: scr.patientName,
+        patientUid: matchedPatient?.ownerUid || scr.ownerUid,
+        pttype: scr.pttype || matchedPatient?.pttype || 'UC',
+        serviceType: scr.serviceType,
+        roomNumber: assignedRoom,
+        dentistName: DENTIST_ROSTER[0],
+        priority,
+        lineUserId: matchedPatient?.lineUserId || '',
+        riskLevel: scr.riskLevel,
+        medicalAlert: alertText,
+      });
+
+      await markCheckinScreeningQueued(scr.id, nextQueueNumber, assignedRoom);
+
+      if (scr.appointmentId) {
+        await updateAppointmentStatus(scr.appointmentId, 'checked_in').catch(() => undefined);
+        const updatedAppts = await fetchAppointments(userProfile.role, userProfile.uid);
+        setAppointments(updatedAppts);
+      }
+
+      notify(
+        'success',
+        `รับผู้ป่วย QR เช็กอินเข้าคิว ${nextQueueNumber} (${assignedRoom}) พร้อมแจ้งเตือนคัดกรองแล้ว`
+      );
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'รับคิวจาก QR เช็กอินไม่สำเร็จ');
     } finally {
       setBusyAction(false);
     }
@@ -470,12 +628,73 @@ export const StaffWorkstation: React.FC<StaffWorkstationProps> = ({
         clinicalNote: txNote.trim(),
         source: 'clinic_entry',
       });
+
+      // 1. Auto-deduct selected dental supplies from inventory atomically
+      let deductedCount = 0;
+      let skippedLowStock = 0;
+      const nowTime = new Date().toTimeString().slice(0, 5);
+      for (const entry of matchedSupplyKit) {
+        const key = entry.item.id || entry.item.itemCode;
+        const sel = autoDeductSelection[key];
+        if (!sel || !sel.enabled || sel.qty <= 0) continue;
+        if (entry.item.currentQty < sel.qty) {
+          skippedLowStock += 1;
+          continue;
+        }
+        try {
+          await recordInventoryTransactionAtomic({
+            itemId: entry.item.id || entry.item.itemCode,
+            txType: 'withdraw',
+            quantity: sel.qty,
+            txDate: todayDate,
+            txTime: nowTime,
+            departmentRoom: txDispenseRoom,
+            requestedBy: txDentist,
+            referenceDoc: vn,
+            note: `ตัดสต็อกอัตโนมัติ: ${proc.procedureName} (HN ${selectedPatient.hn} ซี่ ${selectedTooth})`,
+          });
+          deductedCount += 1;
+        } catch {
+          skippedLowStock += 1;
+        }
+      }
+
+      // 2. Auto-schedule follow-up recall appointment if enabled
+      let followUpCreated = false;
+      if (autoFollowUpEnabled && followUpDate) {
+        await createAppointment({
+          hn: selectedPatient.hn,
+          patientName: `${selectedPatient.pname || ''}${selectedPatient.fname} ${selectedPatient.lname}`.trim(),
+          phone: selectedPatient.phone || '',
+          pttype: selectedPatient.pttype,
+          appointmentDate: followUpDate,
+          timeSlot: followUpSlot,
+          serviceType: followUpService,
+          dentistName: txDentist,
+          status: 'confirmed',
+          lineNotified: false,
+          notes: `${followUpNote} (เชื่อมอัตโนมัติจาก ${vn})`,
+        });
+        followUpCreated = true;
+      }
+
       setTxNote('');
-      const updated = await fetchTreatments(userProfile.role, userProfile.uid);
-      setTreatments(updated);
-      const counts = await getTotalCollectionCounts();
+      const [updatedTx, updatedAppts, updatedInv, counts] = await Promise.all([
+        fetchTreatments(userProfile.role, userProfile.uid),
+        fetchAppointments(userProfile.role, userProfile.uid),
+        fetchDentalInventory(),
+        getTotalCollectionCounts(),
+      ]);
+      setTreatments(updatedTx);
+      setAppointments(updatedAppts);
+      setInventoryItems(updatedInv);
       setTotalCounts(counts);
-      notify('success', `บันทึกหัตถการ ${proc.procedureName} (ซี่ ${selectedTooth}) แล้ว`);
+
+      const summaryParts = [`บันทึกหัตถการ ${proc.procedureName} (ซี่ ${selectedTooth})`];
+      if (deductedCount > 0) summaryParts.push(`ตัดสต็อกวัสดุ ${deductedCount} รายการ`);
+      if (skippedLowStock > 0) summaryParts.push(`ข้ามวัสดุสต็อกไม่พอ ${skippedLowStock} รายการ`);
+      if (followUpCreated) summaryParts.push(`สร้างนัดติดตามผล ${followUpDate}`);
+      notify('success', summaryParts.join(' · '));
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'ไม่สามารถบันทึกหัตถการได้');
     } finally {
@@ -1121,6 +1340,80 @@ export const StaffWorkstation: React.FC<StaffWorkstationProps> = ({
                 </form>
               )}
 
+              {/* Pending QR Self Check-ins & Risk Screenings */}
+              {todayScreenings.filter((s) => s.status === 'submitted').length > 0 && (
+                <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800/80 rounded-xl overflow-hidden">
+                  <div className="px-5 py-3.5 border-b border-amber-200/70 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <ShieldAlert className="w-4 h-4 text-amber-700 dark:text-amber-400" />
+                      <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        ผู้ป่วยสแกน QR เช็กอินและส่งผลคัดกรองความเสี่ยงรอรับคิว (
+                        <span className="font-mono tabular-nums">
+                          {todayScreenings.filter((s) => s.status === 'submitted').length}
+                        </span>
+                        )
+                      </h2>
+                    </div>
+                    <span className="text-xs text-slate-600 dark:text-slate-300">
+                      กดรับเข้าคิวเพื่อออกบัตรคิวอัตโนมัติพร้อมส่งคำเตือนความเสี่ยงไปยังห้องตรวจ
+                    </span>
+                  </div>
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {todayScreenings
+                      .filter((s) => s.status === 'submitted')
+                      .map((scr) => (
+                        <div
+                          key={scr.id}
+                          className="p-4 flex flex-wrap items-center justify-between gap-4"
+                        >
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                              <span>{scr.patientName}</span>
+                              <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                                · HN {scr.hn}
+                              </span>
+                              <span
+                                className={`text-xs font-semibold ${
+                                  scr.riskLevel === 'high'
+                                    ? 'text-rose-700 dark:text-rose-400'
+                                    : scr.riskLevel === 'moderate'
+                                      ? 'text-amber-700 dark:text-amber-400'
+                                      : 'text-emerald-700 dark:text-emerald-400'
+                                }`}
+                              >
+                                ·{' '}
+                                {scr.riskLevel === 'high'
+                                  ? 'ความเสี่ยงสูง (เร่งด่วน)'
+                                  : scr.riskLevel === 'moderate'
+                                    ? 'เฝ้าระวังปานกลาง'
+                                    : 'คัดกรองปกติ'}
+                              </span>
+                            </div>
+                            <div className="text-xs text-slate-600 dark:text-slate-300">
+                              บริการ: {scr.serviceType} · ระดับปวด {scr.painScore}/10
+                              {scr.chiefComplaint ? ` · อาการ: ${scr.chiefComplaint}` : ''}
+                            </div>
+                            {scr.riskSummary && (
+                              <div className="text-xs font-medium text-rose-700 dark:text-rose-400">
+                                ผลคัดกรอง: {scr.riskSummary}
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() => handleAcceptSelfCheckin(scr)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 whitespace-nowrap shrink-0"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            รับเข้าคิว {nextQueueNumber}
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
+
               {/* Live Queue Table + Flex Preview */}
               <div className="grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-6 items-start">
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
@@ -1133,14 +1426,24 @@ export const StaffWorkstation: React.FC<StaffWorkstationProps> = ({
                         ซิงก์เรียลไทม์กับหน้าจอทีวีห้องรอตรวจและระบบแจ้งเตือน LINE OA
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onSwitchView('tv')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
-                    >
-                      <Monitor className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
-                      ดูหน้าจอทีวี
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowQrPosterModal(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-teal-800 dark:text-teal-200 bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 rounded-lg hover:bg-teal-100 dark:hover:bg-teal-900/60 whitespace-nowrap shrink-0"
+                      >
+                        <QrCode className="w-3.5 h-3.5" />
+                        ป้าย QR เช็กอินหน้าห้องฟัน
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSwitchView('tv')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                      >
+                        <Monitor className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
+                        ดูหน้าจอทีวี
+                      </button>
+                    </div>
                   </div>
 
                   {loading && queues.length === 0 ? (
@@ -1209,6 +1512,17 @@ export const StaffWorkstation: React.FC<StaffWorkstationProps> = ({
                                   <span aria-hidden="true">·</span>
                                   <span className={meta.textClass}>{meta.label}</span>
                                 </div>
+                                {q.medicalAlert && (
+                                  <div
+                                    className={`text-[11px] font-medium mt-1 ${
+                                      q.riskLevel === 'high'
+                                        ? 'text-rose-700 dark:text-rose-400'
+                                        : 'text-amber-700 dark:text-amber-400'
+                                    }`}
+                                  >
+                                    คัดกรองความเสี่ยง: {q.medicalAlert}
+                                  </div>
+                                )}
                               </div>
                             </div>
 
@@ -1573,13 +1887,191 @@ export const StaffWorkstation: React.FC<StaffWorkstationProps> = ({
                         </div>
                       </div>
 
+                      {/* Automated Inventory Deduction & Follow-up Recall Proposal */}
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
+                        {/* Auto Stock Deduction Panel */}
+                        <div className="border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 rounded-xl p-4 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              <Package className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+                              <span>ตัดสต็อกวัสดุตามชุดหัตถการอัตโนมัติ</span>
+                            </div>
+                            <select
+                              value={txDispenseRoom}
+                              onChange={(e) => setTxDispenseRoom(e.target.value)}
+                              aria-label="ห้องตรวจที่เบิกใช้วัสดุ"
+                              className="px-2 py-1 text-[11px] border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200"
+                            >
+                              {DENTAL_ROOMS.map((r) => (
+                                <option key={r} value={r}>
+                                  {r}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          {matchedSupplyKit.length === 0 ? (
+                            <div className="text-xs text-slate-500 dark:text-slate-400 space-y-1.5">
+                              <p>
+                                ยังไม่พบรายการวัสดุที่จับคู่กับหัตถการนี้ในคลังวัสดุทันตกรรม
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab('inventory')}
+                                className="text-teal-700 dark:text-teal-400 font-medium hover:underline"
+                              >
+                                ไปที่คลังวัสดุเพื่อเพิ่มหรือโหลดข้อมูลตัวอย่าง →
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              {matchedSupplyKit.map((entry) => {
+                                const key = entry.item.id || entry.item.itemCode;
+                                const sel = autoDeductSelection[key] || {
+                                  enabled: false,
+                                  qty: entry.defaultQty,
+                                };
+                                const insufficient = entry.item.currentQty < sel.qty;
+                                return (
+                                  <div
+                                    key={key}
+                                    className="flex items-center justify-between gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-xs"
+                                  >
+                                    <label className="flex items-start gap-2 min-w-0 cursor-pointer flex-1">
+                                      <input
+                                        type="checkbox"
+                                        checked={sel.enabled}
+                                        disabled={entry.item.currentQty <= 0}
+                                        onChange={(e) =>
+                                          setAutoDeductSelection((prev) => ({
+                                            ...prev,
+                                            [key]: {
+                                              ...sel,
+                                              enabled: e.target.checked,
+                                            },
+                                          }))
+                                        }
+                                        className="mt-0.5 accent-teal-700"
+                                      />
+                                      <span className="min-w-0">
+                                        <span className="block font-medium text-slate-900 dark:text-slate-100 truncate">
+                                          {entry.item.name}
+                                        </span>
+                                        <span
+                                          className={`text-[11px] font-mono tabular-nums ${
+                                            insufficient
+                                              ? 'text-rose-700 dark:text-rose-400'
+                                              : 'text-slate-500 dark:text-slate-400'
+                                          }`}
+                                        >
+                                          คงเหลือ {entry.item.currentQty} {entry.item.unit}
+                                          {entry.item.currentQty <= entry.item.reorderPoint
+                                            ? ' · ใกล้หมด'
+                                            : ''}
+                                        </span>
+                                      </span>
+                                    </label>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        max={Math.max(1, entry.item.currentQty)}
+                                        value={sel.qty}
+                                        disabled={!sel.enabled}
+                                        onChange={(e) =>
+                                          setAutoDeductSelection((prev) => ({
+                                            ...prev,
+                                            [key]: {
+                                              ...sel,
+                                              qty: Math.max(1, Number(e.target.value) || 1),
+                                            },
+                                          }))
+                                        }
+                                        className="w-14 px-2 py-1 text-right font-mono tabular-nums border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded disabled:opacity-50"
+                                      />
+                                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                        หน่วย
+                                      </span>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Auto Follow-up Recall Panel */}
+                        <div className="border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 rounded-xl p-4 space-y-3">
+                          <label className="flex items-center justify-between gap-2 cursor-pointer">
+                            <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              <CalendarPlus className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+                              <span>เสนอนัดติดตามผลอัตโนมัติ (Follow-up Recall)</span>
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={autoFollowUpEnabled}
+                              onChange={(e) => setAutoFollowUpEnabled(e.target.checked)}
+                              className="accent-teal-700"
+                            />
+                          </label>
+
+                          {autoFollowUpEnabled ? (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                              <div>
+                                <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">
+                                  วันที่นัดติดตาม
+                                </label>
+                                <input
+                                  type="date"
+                                  min={todayDate}
+                                  value={followUpDate}
+                                  onChange={(e) => setFollowUpDate(e.target.value)}
+                                  className="w-full px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-lg font-mono"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">
+                                  ช่วงเวลา
+                                </label>
+                                <select
+                                  value={followUpSlot}
+                                  onChange={(e) => setFollowUpSlot(e.target.value)}
+                                  className="w-full px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-lg font-mono"
+                                >
+                                  {TIME_SLOTS.map((slot) => (
+                                    <option key={slot} value={slot}>
+                                      {slot} น.
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div className="sm:col-span-2">
+                                <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">
+                                  บริการนัดครั้งถัดไป / เหตุผลการนัด
+                                </label>
+                                <input
+                                  type="text"
+                                  value={followUpNote}
+                                  onChange={(e) => setFollowUpNote(e.target.value)}
+                                  className="w-full px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-lg"
+                                />
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                              ไม่ได้เปิดสร้างนัดหมายติดตามผลในครั้งนี้
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
                       <div className="flex justify-end">
                         <button
                           type="submit"
                           disabled={busyAction}
                           className="px-4 py-2 text-xs font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors"
                         >
-                          บันทึกหัตถการลงเวชระเบียน
+                          บันทึกหัตถการ ตัดสต็อก และนัดติดตามผล
                         </button>
                       </div>
                     </form>
@@ -2075,12 +2567,18 @@ export const StaffWorkstation: React.FC<StaffWorkstationProps> = ({
               queues={queues}
               treatments={treatments}
               appointments={appointments}
+              patients={patients}
               totalRegistryCounts={totalCounts}
               preparedByName={userProfile.displayName}
             />
           )}
         </main>
       </div>
+
+      <QrCheckinPosterModal
+        open={showQrPosterModal}
+        onClose={() => setShowQrPosterModal(false)}
+      />
     </div>
   );
 };

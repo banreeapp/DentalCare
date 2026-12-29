@@ -342,6 +342,15 @@
         "waitMinutes": {
           "type": "number"
         },
+        "riskLevel": {
+          "type": "string",
+          "enum": ["low", "moderate", "high"],
+          "maxLength": 20
+        },
+        "medicalAlert": {
+          "type": "string",
+          "maxLength": 250
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -643,6 +652,120 @@
         "recordedByUid",
         "createdAt"
       ]
+    },
+    "CheckinScreening": {
+      "title": "CheckinScreening",
+      "description": "Patient QR self check-in and pre-visit dental risk screening record",
+      "type": "object",
+      "properties": {
+        "screeningDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "hn": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "patientName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 25
+        },
+        "pttype": {
+          "type": "string",
+          "enum": ["UC", "SSS", "OFC", "SELF", "OTHER"],
+          "maxLength": 20
+        },
+        "appointmentId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "serviceType": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "chiefComplaint": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "painScore": {
+          "type": "number"
+        },
+        "hasDrugAllergy": {
+          "type": "boolean"
+        },
+        "allergyDetail": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "takesAnticoagulant": {
+          "type": "boolean"
+        },
+        "hasUncontrolledChronic": {
+          "type": "boolean"
+        },
+        "isPregnant": {
+          "type": "boolean"
+        },
+        "hasFeverOrSwelling": {
+          "type": "boolean"
+        },
+        "riskLevel": {
+          "type": "string",
+          "enum": ["low", "moderate", "high"],
+          "maxLength": 20
+        },
+        "riskSummary": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "status": {
+          "type": "string",
+          "enum": ["submitted", "queued", "cancelled"],
+          "maxLength": 20
+        },
+        "assignedQueueNumber": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "assignedRoom": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "screeningDate",
+        "hn",
+        "patientName",
+        "serviceType",
+        "painScore",
+        "hasDrugAllergy",
+        "takesAnticoagulant",
+        "hasUncontrolledChronic",
+        "isPregnant",
+        "hasFeverOrSwelling",
+        "riskLevel",
+        "status",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -685,6 +808,10 @@
     "/inventory_transactions/{txId}": {
       "schema": { "$ref": "#/entities/InventoryTransaction" },
       "description": "Daily dental inventory withdrawal, restock, and adjustment ledger"
+    },
+    "/checkin_screenings/{screeningId}": {
+      "schema": { "$ref": "#/entities/CheckinScreening" },
+      "description": "Patient QR self check-in and pre-visit dental risk screenings"
     }
   }
 }

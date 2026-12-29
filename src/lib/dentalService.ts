@@ -19,6 +19,7 @@ import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import type {
   Appointment,
   AppointmentStatus,
+  CheckinScreening,
   IntegrationSetting,
   InventoryItem,
   InventoryTransaction,
@@ -29,6 +30,7 @@ import type {
   QueueItem,
   QueuePriority,
   QueueStatus,
+  ScreeningRiskLevel,
   TreatmentRecord,
   UserProfile,
   UserRole,
@@ -38,6 +40,18 @@ export function todayIsoDate(): string {
   const now = new Date();
   const offset = now.getTimezoneOffset() * 60000;
   return new Date(now.getTime() - offset).toISOString().slice(0, 10);
+}
+
+export function addDaysToIsoDate(baseIso: string, days: number): string {
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(baseIso)
+    ? new Date(`${baseIso}T12:00:00`)
+    : new Date();
+  parsed.setDate(parsed.getDate() + days);
+  // Skip weekends cleanly if follow-up falls on Saturday/Sunday
+  const dow = parsed.getDay();
+  if (dow === 6) parsed.setDate(parsed.getDate() + 2);
+  if (dow === 0) parsed.setDate(parsed.getDate() + 1);
+  return parsed.toISOString().slice(0, 10);
 }
 
 export function maskPatientDisplayName(fullName: string): string {
@@ -383,12 +397,14 @@ export async function enqueuePatientAtomic(input: {
   dentistName?: string;
   priority: QueuePriority;
   lineUserId?: string;
+  riskLevel?: ScreeningRiskLevel;
+  medicalAlert?: string;
 }): Promise<string> {
   const id = sanitizeDocId(`Q_${input.queueDate}_${input.queueNumber}_${Date.now().toString(36)}`);
   const path = `queues/${id}`;
   try {
     const batch = writeBatch(db);
-    batch.set(doc(db, 'queues', id), {
+    const queuePayload: Record<string, unknown> = {
       queueNumber: input.queueNumber.slice(0, 16),
       queueDate: input.queueDate.slice(0, 20),
       hn: input.hn.slice(0, 20),
@@ -405,7 +421,14 @@ export async function enqueuePatientAtomic(input: {
       waitMinutes: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (input.riskLevel) {
+      queuePayload.riskLevel = input.riskLevel;
+    }
+    if (input.medicalAlert) {
+      queuePayload.medicalAlert = input.medicalAlert.slice(0, 250);
+    }
+    batch.set(doc(db, 'queues', id), queuePayload);
 
     const publicItem: PublicQueueBoardItem = {
       queueNumber: input.queueNumber.slice(0, 16),
@@ -1103,3 +1126,128 @@ export async function seedDentalInventorySample(): Promise<number> {
   await batch.commit();
   return samples.length;
 }
+
+export function evaluateScreeningRisk(input: {
+  painScore: number;
+  hasDrugAllergy: boolean;
+  allergyDetail?: string;
+  takesAnticoagulant: boolean;
+  hasUncontrolledChronic: boolean;
+  isPregnant: boolean;
+  hasFeverOrSwelling: boolean;
+}): { riskLevel: ScreeningRiskLevel; riskSummary: string } {
+  const flags: string[] = [];
+  if (input.hasFeverOrSwelling) flags.push('มีไข้/บวม/กลืนลำบาก');
+  if (input.takesAnticoagulant) flags.push('ทานยาละลายลิ่มเลือด');
+  if (input.hasDrugAllergy) {
+    flags.push(
+      input.allergyDetail?.trim()
+        ? `แพ้ยา: ${input.allergyDetail.trim()}`
+        : 'มีประวัติแพ้ยา/แพ้ยาชา'
+    );
+  }
+  if (input.hasUncontrolledChronic) flags.push('มีโรคประจำตัวเรื้อรัง');
+  if (input.isPregnant) flags.push('ตั้งครรภ์');
+  if (input.painScore >= 7) flags.push(`ปวดระดับ ${input.painScore}/10`);
+
+  const riskLevel: ScreeningRiskLevel =
+    input.hasFeverOrSwelling ||
+    input.takesAnticoagulant ||
+    input.hasDrugAllergy ||
+    input.painScore >= 8
+      ? 'high'
+      : input.hasUncontrolledChronic || input.isPregnant || input.painScore >= 5
+        ? 'moderate'
+        : 'low';
+
+  const riskSummary =
+    flags.length > 0
+      ? flags.join(' · ').slice(0, 250)
+      : `คัดกรองปกติ (ระดับปวด ${input.painScore}/10)`;
+
+  return { riskLevel, riskSummary };
+}
+
+export async function submitCheckinScreening(
+  input: Omit<
+    CheckinScreening,
+    'id' | 'ownerUid' | 'riskLevel' | 'riskSummary' | 'status' | 'createdAt' | 'updatedAt'
+  >
+): Promise<CheckinScreening> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('กรุณาเข้าสู่ระบบก่อนทำการเช็กอิน');
+
+  const id = sanitizeDocId(`CHK_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+  const path = `checkin_screenings/${id}`;
+  const { riskLevel, riskSummary } = evaluateScreeningRisk(input);
+
+  const payload = {
+    screeningDate: input.screeningDate.slice(0, 20),
+    hn: (input.hn.trim() || 'NEW').slice(0, 20),
+    patientName: input.patientName.trim().slice(0, 160),
+    phone: (input.phone || '').trim().slice(0, 25),
+    pttype: input.pttype || 'UC',
+    appointmentId: (input.appointmentId || '').slice(0, 128),
+    serviceType: input.serviceType.slice(0, 80),
+    chiefComplaint: (input.chiefComplaint || '').trim().slice(0, 300),
+    painScore: Math.max(0, Math.min(10, Math.round(input.painScore || 0))),
+    hasDrugAllergy: Boolean(input.hasDrugAllergy),
+    allergyDetail: (input.allergyDetail || '').trim().slice(0, 200),
+    takesAnticoagulant: Boolean(input.takesAnticoagulant),
+    hasUncontrolledChronic: Boolean(input.hasUncontrolledChronic),
+    isPregnant: Boolean(input.isPregnant),
+    hasFeverOrSwelling: Boolean(input.hasFeverOrSwelling),
+    riskLevel,
+    riskSummary,
+    status: 'submitted' as const,
+    ownerUid: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'checkin_screenings', id), payload);
+    return {
+      id,
+      ...payload,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchMyCheckinScreenings(uid: string): Promise<CheckinScreening[]> {
+  const path = 'checkin_screenings';
+  try {
+    const q = query(
+      collection(db, 'checkin_screenings'),
+      where('ownerUid', '==', uid),
+      limit(20)
+    );
+    const snap = await getDocs(q);
+    const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as CheckinScreening) }));
+    list.sort((a, b) => b.screeningDate.localeCompare(a.screeningDate));
+    return list;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function markCheckinScreeningQueued(
+  screeningId: string,
+  queueNumber: string,
+  assignedRoom: string
+): Promise<void> {
+  const path = `checkin_screenings/${screeningId}`;
+  try {
+    await updateDoc(doc(db, 'checkin_screenings', screeningId), {
+      status: 'queued',
+      assignedQueueNumber: queueNumber.slice(0, 16),
+      assignedRoom: assignedRoom.slice(0, 40),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
